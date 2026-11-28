@@ -108,6 +108,9 @@ async function scenario(name, { status, health = json({ status: 'ok' }), legacyO
     if (url.pathname === '/lottery/api/v1/predictions' && !legacyOnly) return route.fulfill(json(predictionsPayload))
     if (url.pathname === '/lottery/api/predictions' && legacyOnly) return route.fulfill(json(predictionsPayload))
     if (url.pathname === '/lottery/api/v1/status' && !legacyOnly) return route.fulfill(statusResponse)
+    if (url.pathname.endsWith('_hit_rates') && !legacyOnly) {
+      return route.fulfill(json({ data: [], total: 0, limit: 100, offset: 0, next_url: null }))
+    }
     return route.fulfill(notFound())
   })
   await page.goto(siteUrl)

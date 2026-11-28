@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { HttpError, loadAllHitRates } from '../src/lib/api.ts'
-import { formatHitRate, hitRateKey, matchRateColumnsForLottery, parseHitRatePage, supportsHitRate } from '../src/lib/hitRates.ts'
+import { formatHitRate, hitRateKey, matchRateColumnsForLottery, parseHitRatePage } from '../src/lib/hitRates.ts'
 
 const baseUrl = 'https://example.com/lottery'
 const firstUrl = `${baseUrl}/api/v1/lottery_hit_rates?limit=100&offset=0`
 const nextUrl = '/lottery/api/v1/lottery_hit_rates?limit=100&offset=100'
+const numbersUrl = `${baseUrl}/api/v1/numbers_hit_rates?limit=100&offset=0`
 const options = () => ({ baseUrl, signal: new AbortController().signal })
 const rate = (overrides = {}) => ({
   lottery_type: 'loto6', pattern: 'frequency', prediction_count: 120, hit_rate: 12.5,
@@ -15,6 +16,10 @@ const rate = (overrides = {}) => ({
   ...overrides,
 })
 const page = (data, overrides = {}) => ({ data, total: data.length, limit: 100, offset: 0, next_url: null, ...overrides })
+const numbersRate = (overrides = {}) => ({
+  lottery_type: 'numbers3', pattern: 'frequency', prediction_count: 120,
+  straight_rate: 0, box_rate: 1.25, mean_digit_matches: 0.34, ...overrides,
+})
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
 
 test('loads all hit rate pages and keeps identical pattern names separate by lottery type', async (t) => {
@@ -36,11 +41,33 @@ test('empty results and zero rates are accepted; percentage values are not multi
   assert.deepEqual(await loadAllHitRates(options()), [])
   assert.equal(parseHitRatePage(page([rate({ hit_rate: 0 })]), firstUrl).hitRates[0].hit_rate, 0)
   assert.deepEqual([0, 12.5, 12.34, 100].map(formatHitRate), ['0%', '12.5%', '12.34%', '100%'])
-  assert.ok(supportsHitRate('miniloto'))
-  assert.ok(supportsHitRate('loto6'))
-  assert.ok(supportsHitRate('loto7'))
-  assert.equal(supportsHitRate('numbers3'), false)
-  assert.equal(supportsHitRate('numbers4'), false)
+})
+
+test('loads paginated Numbers rates and keeps each lottery’s figures for a shared pattern', async (t) => {
+  const calls = []
+  const expected = [numbersRate(), numbersRate({ lottery_type: 'numbers4', mean_digit_matches: 4 })]
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(url)
+    return json(url === numbersUrl
+      ? page([expected[0]], { total: 2, next_url: '?limit=1&offset=1' })
+      : page([expected[1]], { total: 2, offset: 1 }))
+  })
+  assert.deepEqual(await loadAllHitRates({ ...options(), group: 'numbers' }), expected)
+  assert.deepEqual(calls, [numbersUrl, `${baseUrl}/api/v1/numbers_hit_rates?limit=1&offset=1`])
+})
+
+test('validates Numbers percentages and mean digit matches against the lottery’s digit count', () => {
+  for (const lottery_type of ['numbers3', 'numbers4']) {
+    for (const field of ['straight_rate', 'box_rate', 'mean_digit_matches']) {
+      for (const value of [null, undefined, '0.5', -1, NaN, Infinity, field === 'mean_digit_matches'
+        ? (lottery_type === 'numbers3' ? 3.01 : 4.01) : 101]) {
+        const data = [numbersRate({ lottery_type, [field]: value })]
+        assert.throws(() => parseHitRatePage(page(data), numbersUrl, 'numbers'))
+      }
+    }
+  }
+  assert.throws(() => parseHitRatePage(page([rate()]), numbersUrl, 'numbers'))
+  assert.throws(() => parseHitRatePage(page([numbersRate()]), firstUrl, 'loto'))
 })
 
 test('rejects malformed records and pagination metadata', () => {

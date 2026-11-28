@@ -3,7 +3,7 @@ import type { KeyboardEvent } from 'react'
 import { usePredictions } from './hooks/usePredictions'
 import { useStatus } from './hooks/useStatus'
 import { useHitRates } from './hooks/useHitRates'
-import { supportsHitRate } from './lib/hitRates'
+import { isNumbersLottery } from './lib/hitRates'
 import { PredictionHitRate } from './components/PredictionHitRate'
 import { FETCH_ERROR_MESSAGE } from './lib/api'
 import { buildPredictionsCsv, downloadCsv, predictionsCsvFileName } from './lib/csv'
@@ -19,7 +19,8 @@ function App() {
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const { state, retry } = usePredictions()
   const { state: statusState, reload: reloadStatus } = useStatus()
-  const { state: hitRateState, reload: reloadHitRates } = useHitRates()
+  const lotoHitRates = useHitRates('loto')
+  const numbersHitRates = useHitRates('numbers')
   const activeLottery = lotteries.find((lottery) => lottery.id === activeTab) ?? lotteries[0]
   const isLoading = state.phase === 'checking' || state.phase === 'loading'
   const statusLabel = { checking: '確認中', loading: '取得中', success: 'OK', error: '通信エラー' }[state.phase]
@@ -35,7 +36,8 @@ function App() {
   function handleRetry() {
     retry()
     reloadStatus()
-    reloadHitRates()
+    lotoHitRates.reload()
+    numbersHitRates.reload()
   }
 
   function handleDownloadCsv(lottery: (typeof lotteries)[number], rows: Prediction[]) {
@@ -115,7 +117,8 @@ function App() {
           </div>
 
           {lotteries.map((lottery) => {
-            const showHitRate = supportsHitRate(lottery.id)
+            const isNumbers = isNumbersLottery(lottery.id)
+            const hitRates = isNumbers ? numbersHitRates : lotoHitRates
             const rows = state.phase === 'success'
               ? predictionsForLottery(state.predictions, lottery.id)
               : []
@@ -145,25 +148,25 @@ function App() {
                     </button>
                   )}
                 </div>
-                {showHitRate && (
-                  <div className="hit-rate-notice">
-                    <p>各予想パターンの3個以上一致率と、一致数ごとの率を表示しています（過去の最新集計値）。</p>
-                    {hitRateState.phase === 'error' && (
-                      <div className="hit-rate-error">
-                        <p role="alert">ヒット率の取得に失敗しました。</p>
-                        <button type="button" className="retry-button" onClick={reloadHitRates}>ヒット率を再取得</button>
-                      </div>
-                    )}
-                  </div>
-                )}
+                <div className="hit-rate-notice">
+                  <p>{isNumbers
+                    ? '各予想パターンの過去の最新集計値です。ボックス率はストレートを含みます。平均一致桁数は同じ位置で一致した桁数の平均です。'
+                    : '各予想パターンの3個以上一致率と、一致数ごとの率を表示しています（過去の最新集計値）。'}</p>
+                  {hitRates.state.phase === 'error' && (
+                    <div className="hit-rate-error">
+                      <p role="alert">ヒット率の取得に失敗しました。</p>
+                      <button type="button" className="retry-button" onClick={hitRates.reload}>ヒット率を再取得</button>
+                    </div>
+                  )}
+                </div>
                 {state.phase === 'success' && rows.length > 0 ? (
-                  <table className={`prediction-table${showHitRate ? ' prediction-table--hit-rates' : ''}`} aria-label={`${lottery.name}の予想一覧`}>
+                  <table className="prediction-table prediction-table--hit-rates" aria-label={`${lottery.name}の予想一覧`}>
                     <thead>
                       <tr>
                         <th scope="col">予想パターン</th>
                         <th scope="col">予想数字</th>
                         <th scope="col">対象抽選日</th>
-                        {showHitRate && <th scope="col">ヒット率</th>}
+                        <th scope="col">ヒット率</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -183,7 +186,7 @@ function App() {
                               {prediction.predicted_at.slice(0, 4)}/<wbr />{prediction.predicted_at.slice(5).replace('-', '/')}
                             </time>
                           </td>
-                          {showHitRate && <td><PredictionHitRate state={hitRateState} prediction={prediction} /></td>}
+                          <td><PredictionHitRate state={hitRates.state} prediction={prediction} /></td>
                         </tr>
                       ))}
                     </tbody>

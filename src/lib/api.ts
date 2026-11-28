@@ -2,7 +2,7 @@ import { parsePredictionPage, resolvePredictionUrl } from './predictions.ts'
 import { parseStatus } from './status.ts'
 import type { ApiStatus } from './status.ts'
 import { hitRateKey, parseHitRatePage } from './hitRates.ts'
-import type { LotteryHitRate } from './hitRates.ts'
+import type { HitRateGroup, LotteryHitRate } from './hitRates.ts'
 
 export const FETCH_ERROR_MESSAGE = 'データの取得に失敗しました'
 const REQUEST_TIMEOUT_MS = 15_000
@@ -14,6 +14,7 @@ export const LEGACY_PREDICTIONS_PATH = '/api/predictions'
 export const STATUS_PATH = '/api/v1/status'
 export const HEALTH_PATH = '/health'
 export const HIT_RATES_PATH = '/api/v1/lottery_hit_rates'
+export const NUMBERS_HIT_RATES_PATH = '/api/v1/numbers_hit_rates'
 
 export class HttpError extends Error {
   readonly status: number
@@ -168,9 +169,10 @@ export async function fetchStatus(
 }
 
 export async function loadAllHitRates(
-  { baseUrl, signal }: Pick<LoadOptions, 'baseUrl' | 'signal'>,
+  { baseUrl, signal, group = 'loto' }: Pick<LoadOptions, 'baseUrl' | 'signal'> & { group?: HitRateGroup },
 ): Promise<LotteryHitRate[]> {
-  let url: string | null = `${apiRoot(baseUrl)}${HIT_RATES_PATH}?limit=100&offset=0`
+  const path = group === 'numbers' ? NUMBERS_HIT_RATES_PATH : HIT_RATES_PATH
+  let url: string | null = `${apiRoot(baseUrl)}${path}?limit=100&offset=0`
   const visited = new Set<string>()
   const hitRates = new Map<string, LotteryHitRate>()
   let total: number | null = null
@@ -182,7 +184,7 @@ export async function loadAllHitRates(
     if (visited.has(key.href)) throw new Error(FETCH_ERROR_MESSAGE)
     visited.add(key.href)
 
-    const page = parseHitRatePage(await requestJson(url, signal), url)
+    const page = parseHitRatePage(await requestJson(url, signal), url, group)
     signal.throwIfAborted()
     total ??= page.total
     for (const rate of page.hitRates) {

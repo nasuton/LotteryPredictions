@@ -27,7 +27,7 @@ const browser = await chromium.launch({ executablePath: process.env.EDGE_PATH ||
 const predictions = ['numbers3', 'numbers4', 'miniloto', 'loto6', 'loto7'].flatMap((lottery_type, index) =>
   ['頻度分析 + スリープ分析', 'zero', 'missing', 'no-history'].map((pattern, i) => ({
     id: index * 10 + i, lottery_type, pattern, predicted_at: '2026-10-07',
-    numbers: lottery_type.startsWith('numbers') ? ['0', '3', '3']
+    numbers: lottery_type.startsWith('numbers') ? ['0', '3', '3', '1'].slice(0, lottery_type === 'numbers3' ? 3 : 4)
       : ['1', '5', '12', '23', '34', '41', '42'].slice(0, { miniloto: 5, loto6: 6, loto7: 7 }[lottery_type]),
   })))
 const rates = ['miniloto', 'loto6', 'loto7'].flatMap((lottery_type, index) => [
@@ -37,6 +37,12 @@ const rates = ['miniloto', 'loto6', 'loto7'].flatMap((lottery_type, index) => [
   ...['zero', 'no-history'].map((pattern) => ({ lottery_type, pattern, prediction_count: pattern === 'zero' ? 80 : 0, hit_rate: 0,
     match_3_rate: 0, match_4_rate: 0, match_5_rate: 0,
     match_6_rate: lottery_type === 'miniloto' ? null : 0, match_7_rate: lottery_type === 'loto7' ? 0 : null })),
+])
+const numbersRates = ['numbers3', 'numbers4'].flatMap((lottery_type, index) => [
+  { lottery_type, pattern: '頻度分析 + スリープ分析', prediction_count: [120, 150][index],
+    straight_rate: [0.5, 0.04][index], box_rate: [1.5, 0.8][index], mean_digit_matches: [0.32, 0.41][index] },
+  ...['zero', 'no-history'].map((pattern) => ({ lottery_type, pattern, prediction_count: pattern === 'zero' ? 80 : 0,
+    straight_rate: 0, box_rate: 0, mean_digit_matches: 0 })),
 ])
 const payload = (data) => ({ data, total: data.length, limit: 100, offset: 0, next_url: null })
 const fulfill = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body), headers: { 'Access-Control-Allow-Origin': '*' } })
@@ -51,12 +57,19 @@ try {
     let rateStatus = 200
     let rateData = rates
     let rateRequests = 0
+    let numbersStatus = 200
+    let numbersRequests = 0
     let releaseRates
     const ratesGate = new Promise((resolve) => { releaseRates = resolve })
     await page.route('https://nasuton.com/lottery/**', async (route) => {
       const url = new URL(route.request().url())
       if (url.pathname.endsWith('/health')) return fulfill(route, { status: 'ok' })
       if (url.pathname.endsWith('/predictions')) return fulfill(route, payload(predictions))
+      if (url.pathname.endsWith('/numbers_hit_rates')) {
+        numbersRequests += 1
+        await ratesGate
+        return fulfill(route, payload(numbersRates), numbersStatus)
+      }
       if (url.pathname.endsWith('/lottery_hit_rates')) {
         rateRequests += 1
         await ratesGate
@@ -66,9 +79,12 @@ try {
     })
     await page.goto(`http://127.0.0.1:${server.address().port}/`)
     await page.locator('.api-status--success').waitFor()
-    assert.equal(await page.getByRole('columnheader', { name: /ヒット率/ }).count(), 0)
+    const numbers3 = page.getByRole('table', { name: 'ナンバーズ3の予想一覧' })
+    const numbers4 = page.getByRole('table', { name: 'ナンバーズ4の予想一覧' })
+    await numbers3.getByRole('columnheader', { name: 'ヒット率' }).waitFor()
+    assert.equal(await numbers3.getByText('取得中…', { exact: true }).count(), 4)
     await page.getByRole('tab', { name: 'numbers4' }).click()
-    assert.equal(await page.getByRole('columnheader', { name: /ヒット率/ }).count(), 0)
+    await numbers4.getByRole('columnheader', { name: 'ヒット率' }).waitFor()
 
     await page.getByRole('tab', { name: 'loto6' }).click()
     const table = page.getByRole('table', { name: 'ロト6の予想一覧' })
@@ -81,6 +97,24 @@ try {
     assert.equal(await cell('zero').locator('dd', { hasText: /^0%$/ }).count(), 4)
     assert.equal(await cell('missing').innerText(), '未集計')
     assert.equal(await cell('no-history').innerText(), '未集計')
+    for (const [id, numbersTable, straight, count, box, mean] of [
+      ['numbers3', numbers3, '0.5%', 120, '1.5%', '0.32桁'],
+      ['numbers4', numbers4, '0.04%', 150, '0.8%', '0.41桁'],
+    ]) {
+      await page.getByRole('tab', { name: id }).click()
+      const primary = numbersTable.locator('tbody tr').first()
+      await primary.getByText(straight, { exact: true }).waitFor()
+      assert.equal(await primary.locator('.hit-rate-summary-label').innerText(), 'ストレート率')
+      assert.equal(await primary.locator('.hit-rate-count').innerText(), `集計 ${count}件`)
+      assert.deepEqual(await primary.locator('dt').allTextContents(), ['ボックス率', '平均一致桁数'])
+      assert.deepEqual(await primary.locator('dd').allTextContents(), [box, mean])
+      const zero = numbersTable.getByRole('row').filter({ has: page.getByRole('cell', { name: 'zero', exact: true }) })
+      assert.equal(await zero.getByText('0%', { exact: true }).count(), 2)
+      assert.equal(await zero.getByText('0桁', { exact: true }).count(), 1)
+      assert.equal(await numbersTable.getByText('未集計', { exact: true }).count(), 2)
+      assert.ok(await numbersTable.evaluate((table) => table.getBoundingClientRect().right <= innerWidth))
+    }
+    assert.equal(numbersRequests, 1)
     await page.getByRole('tab', { name: 'miniloto' }).click()
     await page.getByRole('table', { name: 'ミニロトの予想一覧' }).getByText('12.5%', { exact: true }).waitFor()
     const breakdown = (name) => page.getByRole('table', { name }).locator('tbody tr').first().locator('.hit-rate-breakdown')
@@ -104,6 +138,7 @@ try {
     rateStatus = 500
     await page.reload()
     await page.locator('.api-status--success').waitFor()
+    await numbers3.getByText('0.5%', { exact: true }).waitFor()
     await page.getByRole('tab', { name: 'loto6' }).click()
     await page.getByRole('alert').waitFor()
     assert.equal(await table.locator('tbody tr').count(), 4)
@@ -114,6 +149,19 @@ try {
     assert.equal(await page.getByRole('alert').count(), 0)
     assert.equal(rateRequests, 3)
 
+    numbersStatus = 500
+    await page.reload()
+    await page.getByRole('alert').waitFor()
+    assert.equal(await numbers3.getByText('取得不可', { exact: true }).count(), 4)
+    await page.getByRole('tab', { name: 'loto6' }).click()
+    await table.getByText('23.45%', { exact: true }).waitFor()
+    await page.getByRole('tab', { name: 'numbers4' }).click()
+    numbersStatus = 200
+    await page.getByRole('button', { name: 'ヒット率を再取得' }).click()
+    await numbers4.getByText('0.04%', { exact: true }).waitFor()
+    assert.equal(rateRequests, 4)
+    assert.equal(numbersRequests, 4)
+
     rateData = []
     await page.reload()
     await page.locator('.api-status--success').waitFor()
@@ -121,7 +169,7 @@ try {
     await table.getByText('未集計', { exact: true }).first().waitFor()
     assert.equal(await table.getByText('未集計', { exact: true }).count(), 4)
     assert.deepEqual(errors, [])
-    results.push(`${viewport.width}px: loading, per-match rates (mini 3-5, loto6 3-6, loto7 3-7), zero, missing data, tab matching, failure, retry and empty response passed`)
+    results.push(`${viewport.width}px: Numbers and Loto rates, loading, zero, missing data, tab matching, independent failures, retry and empty response passed`)
     await context.close()
   }
   console.log(results.join('\n'))
