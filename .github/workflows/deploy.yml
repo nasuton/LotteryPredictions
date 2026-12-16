@@ -31,6 +31,9 @@ jobs:
         run: npm run lint
       - name: Build
         run: npm run build
+        env:
+          VITE_API_BEARER_TOKEN: ${{ secrets.VITE_API_BEARER_TOKEN }}
+          VITE_API_TOKEN_KEY: ${{ secrets.VITE_API_TOKEN_KEY }}
       - name: Upload site
         uses: actions/upload-pages-artifact@v3
         with:

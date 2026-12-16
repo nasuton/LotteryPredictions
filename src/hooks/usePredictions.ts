@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { API_BASE_URL, PREDICTIONS_LIMIT, PREDICTIONS_OFFSET } from '../config/api'
+import { API_AUTH, API_BASE_URL, PREDICTIONS_LIMIT, PREDICTIONS_OFFSET } from '../config/api'
 import { loadAllPredictions } from '../lib/api'
 import type { Prediction } from '../lib/predictions'
 
@@ -17,6 +17,7 @@ export function usePredictions() {
     const controller = new AbortController()
     loadAllPredictions({
       baseUrl: API_BASE_URL,
+      auth: API_AUTH,
       limit: PREDICTIONS_LIMIT,
       offset: PREDICTIONS_OFFSET,
       signal: controller.signal,

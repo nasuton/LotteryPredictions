@@ -50,7 +50,8 @@ npm run preview
 | `src/index.css` | 共通スタイル・レスポンシブ設定 |
 | `src/main.tsx` | Reactの起動処理 |
 | `vite.config.ts` | Viteの設定 |
-| `.env.local`（任意・Git管理対象外） | API接続先の上書き設定 |
+| `src/lib/bearerToken.ts` | ベアラートークンのAES-256-GCM暗号化 |
+| `.env.local`（任意・Git管理対象外） | API接続先・ベアラートークンの設定 |
 
 ## API接続先の準備
 
@@ -63,6 +64,31 @@ Set-Content -Path .env.local -Value 'VITE_API_BASE_URL=https://nasuton.com/lotte
 コードからは `import.meta.env.VITE_API_BASE_URL` で参照できます。未設定・空欄の場合は https://nasuton.com/lottery を使用します。設定変更後は開発サーバーを再起動してください。
 
 `VITE_` で始まる値はブラウザーに公開されるため、秘密のAPIキーは入れないでください。別ドメインのAPIを利用する場合、API側で公開サイトからのアクセスを許可するCORS設定が必要です。
+
+## ベアラートークン
+
+`.env.local`（または `.env`）に次の2つを設定すると、すべてのAPIリクエストに `Authorization: Bearer <暗号化済みトークン>` を付与します。`VITE_API_BEARER_TOKEN` が未設定・空欄の場合はヘッダーを送信しません。
+
+```dotenv
+VITE_API_BEARER_TOKEN=元となるベアラートークン
+VITE_API_TOKEN_KEY=AES-256の鍵（32バイト。16進数64文字またはBase64）
+```
+
+鍵は次のコマンドで生成できます。
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+暗号化の仕様（API側の復号に必要です）:
+
+- 方式: AES-256-GCM（リクエストごとにランダムな12バイトのIVを生成）
+- ヘッダー値: `Base64( IV 12バイト ‖ 暗号文 ‖ 認証タグ 16バイト )`
+- 平文: トークンのUTF-8バイト列
+
+API側では `Authorization` ヘッダーをCORSの許可ヘッダーに追加し、プリフライト（`OPTIONS`）に応答する必要があります。GitHub Pagesへのデプロイでは、リポジトリのSecretsに `VITE_API_BEARER_TOKEN` と `VITE_API_TOKEN_KEY` を登録するとビルド時に反映されます。
+
+> **注意:** `VITE_` で始まる値はビルド後のJavaScriptに埋め込まれるため、トークンと鍵はサイト訪問者が取り出せます。この仕組みは通信上のトークンを毎回異なる値にするもので、トークン自体を秘匿するものではありません。
 
 ## GitHub Pages
 

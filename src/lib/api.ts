@@ -3,6 +3,8 @@ import { parseStatus } from './status.ts'
 import type { ApiStatus } from './status.ts'
 import { hitRateKey, parseHitRatePage } from './hitRates.ts'
 import type { HitRateGroup, LotteryHitRate } from './hitRates.ts'
+import { encryptBearerToken } from './bearerToken.ts'
+import type { ApiAuth } from './bearerToken.ts'
 
 export const FETCH_ERROR_MESSAGE = 'データの取得に失敗しました'
 const REQUEST_TIMEOUT_MS = 15_000
@@ -31,13 +33,21 @@ interface LoadOptions {
   limit: number
   offset: number
   signal: AbortSignal
+  // When set, every request carries the AES-256 encrypted bearer token.
+  auth?: ApiAuth
   onHealthy?: () => void
 }
 
-async function requestJson(url: string, signal: AbortSignal): Promise<unknown> {
+async function requestJson(url: string, signal: AbortSignal, auth?: ApiAuth): Promise<unknown> {
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (auth) {
+    headers.Authorization = `Bearer ${await encryptBearerToken(auth)}`
+    signal.throwIfAborted()
+  }
+
   const response = await fetch(url, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
-    headers: { Accept: 'application/json' },
+    headers,
     cache: 'no-store',
   })
 
@@ -59,8 +69,8 @@ function predictionsQuery({ limit, offset }: Pick<LoadOptions, 'limit' | 'offset
   }).toString()
 }
 
-async function checkHealth({ baseUrl, signal, onHealthy }: LoadOptions): Promise<void> {
-  const health = await requestJson(`${apiRoot(baseUrl)}${HEALTH_PATH}`, signal)
+async function checkHealth({ baseUrl, signal, auth, onHealthy }: LoadOptions): Promise<void> {
+  const health = await requestJson(`${apiRoot(baseUrl)}${HEALTH_PATH}`, signal, auth)
 
   if (
     typeof health !== 'object' || health === null ||
@@ -86,7 +96,7 @@ async function loadFirstPage(options: LoadOptions): Promise<FirstPage> {
   const url = `${root}${PREDICTIONS_PATH}?${query}`
 
   try {
-    return { payload: await requestJson(url, options.signal), url }
+    return { payload: await requestJson(url, options.signal, options.auth), url }
   } catch (error) {
     if (!(error instanceof HttpError) || error.status !== 404) throw error
   }
@@ -94,7 +104,7 @@ async function loadFirstPage(options: LoadOptions): Promise<FirstPage> {
   options.signal.throwIfAborted()
   console.info(`[api] ${PREDICTIONS_PATH} が 404 のため旧パス ${LEGACY_PREDICTIONS_PATH} で再試行します`)
   const legacyUrl = `${root}${LEGACY_PREDICTIONS_PATH}?${query}`
-  return { payload: await requestJson(legacyUrl, options.signal), url: legacyUrl }
+  return { payload: await requestJson(legacyUrl, options.signal, options.auth), url: legacyUrl }
 }
 
 export async function loadPredictionData(options: LoadOptions): Promise<unknown> {
@@ -120,7 +130,7 @@ function resolvePageUrl(value: string, options: LoadOptions): string {
 export async function loadPredictionPage(options: LoadOptions & { url?: string }) {
   if (options.url) {
     const url = resolvePageUrl(options.url, options)
-    return parsePredictionPage(await requestJson(url, options.signal), url)
+    return parsePredictionPage(await requestJson(url, options.signal, options.auth), url)
   }
   const { payload, url } = await loadFirstPage(options)
   return parsePredictionPage(payload, url)
@@ -162,14 +172,14 @@ export async function loadAllPredictions(
 
 // Independent of the predictions load: failures here must not block the list.
 export async function fetchStatus(
-  { baseUrl, signal }: Pick<LoadOptions, 'baseUrl' | 'signal'>,
+  { baseUrl, signal, auth }: Pick<LoadOptions, 'baseUrl' | 'signal' | 'auth'>,
 ): Promise<ApiStatus> {
-  const payload = await requestJson(`${apiRoot(baseUrl)}${STATUS_PATH}`, signal)
+  const payload = await requestJson(`${apiRoot(baseUrl)}${STATUS_PATH}`, signal, auth)
   return parseStatus(payload)
 }
 
 export async function loadAllHitRates(
-  { baseUrl, signal, group = 'loto' }: Pick<LoadOptions, 'baseUrl' | 'signal'> & { group?: HitRateGroup },
+  { baseUrl, signal, auth, group = 'loto' }: Pick<LoadOptions, 'baseUrl' | 'signal' | 'auth'> & { group?: HitRateGroup },
 ): Promise<LotteryHitRate[]> {
   const path = group === 'numbers' ? NUMBERS_HIT_RATES_PATH : HIT_RATES_PATH
   let url: string | null = `${apiRoot(baseUrl)}${path}?limit=100&offset=0`
@@ -184,7 +194,7 @@ export async function loadAllHitRates(
     if (visited.has(key.href)) throw new Error(FETCH_ERROR_MESSAGE)
     visited.add(key.href)
 
-    const page = parseHitRatePage(await requestJson(url, signal), url, group)
+    const page = parseHitRatePage(await requestJson(url, signal, auth), url, group)
     signal.throwIfAborted()
     total ??= page.total
     for (const rate of page.hitRates) {

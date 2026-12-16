@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { API_BASE_URL } from '../config/api'
+import { API_AUTH, API_BASE_URL } from '../config/api'
 import { fetchStatus } from '../lib/api'
 import type { ApiStatus } from '../lib/status'
 
@@ -15,7 +15,7 @@ export function useStatus() {
 
   useEffect(() => {
     const controller = new AbortController()
-    fetchStatus({ baseUrl: API_BASE_URL, signal: controller.signal })
+    fetchStatus({ baseUrl: API_BASE_URL, auth: API_AUTH, signal: controller.signal })
       .then((status) => {
         if (!controller.signal.aborted) setState({ phase: 'ready', status })
       })

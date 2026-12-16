@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createDecipheriv, randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import { loadPredictionData, FETCH_ERROR_MESSAGE } from '../src/lib/api.ts'
 
@@ -74,3 +75,45 @@ test('cancellation after health prevents the next request', async (t) => {
   await assert.rejects(loadPredictionData({ ...options(), signal: controller.signal }), { name: 'AbortError' })
   assert.equal(fetchMock.mock.callCount(), 1)
 })
+
+const decryptBearer = (header, key) => {
+  assert.match(header, /^Bearer [A-Za-z0-9+/]+=*$/)
+  const data = Buffer.from(header.slice('Bearer '.length), 'base64')
+  const decipher = createDecipheriv('aes-256-gcm', key, data.subarray(0, 12))
+  decipher.setAuthTag(data.subarray(-16))
+  return Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()]).toString('utf8')
+}
+
+for (const encoding of ['hex', 'base64']) {
+  test(`every request carries the AES-256-GCM encrypted bearer token (${encoding} key)`, async (t) => {
+    const key = randomBytes(32)
+    const headers = []
+    t.mock.method(globalThis, 'fetch', async (_url, init) => {
+      headers.push(init.headers.Authorization)
+      return headers.length === 1 ? json({ status: 'ok' }) : json({})
+    })
+    await loadPredictionData({ ...options(), auth: { token: 'secret-token', key: key.toString(encoding) } })
+    assert.equal(headers.length, 2)
+    assert.notEqual(headers[0], headers[1])
+    for (const header of headers) {
+      assert.ok(!header.includes('secret-token'))
+      assert.equal(decryptBearer(header, key), 'secret-token')
+    }
+  })
+}
+
+test('no Authorization header is sent without auth settings', async (t) => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => json({ status: 'ok' }))
+  await loadPredictionData(options())
+  for (const call of fetchMock.mock.calls) {
+    assert.ok(!('Authorization' in call.arguments[1].headers))
+  }
+})
+
+for (const key of ['', 'too-short', 'a'.repeat(63)]) {
+  test(`invalid AES key ${JSON.stringify(key)} rejects without sending a request`, async (t) => {
+    const fetchMock = t.mock.method(globalThis, 'fetch', async () => json({ status: 'ok' }))
+    await assert.rejects(loadPredictionData({ ...options(), auth: { token: 'secret-token', key } }))
+    assert.equal(fetchMock.mock.callCount(), 0)
+  })
+}

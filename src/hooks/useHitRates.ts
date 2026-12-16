@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { API_BASE_URL } from '../config/api'
+import { API_AUTH, API_BASE_URL } from '../config/api'
 import { loadAllHitRates } from '../lib/api'
 import { hitRateKey } from '../lib/hitRates'
 import type { HitRateGroup, LotteryHitRate } from '../lib/hitRates'
@@ -15,7 +15,7 @@ export function useHitRates(group: HitRateGroup) {
 
   useEffect(() => {
     const controller = new AbortController()
-    loadAllHitRates({ baseUrl: API_BASE_URL, signal: controller.signal, group })
+    loadAllHitRates({ baseUrl: API_BASE_URL, auth: API_AUTH, signal: controller.signal, group })
       .then((rates) => {
         if (!controller.signal.aborted) {
           setState({ phase: 'ready', hitRates: new Map(rates.map((rate) => [hitRateKey(rate.lottery_type, rate.pattern), rate])) })
